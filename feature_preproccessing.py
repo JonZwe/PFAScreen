@@ -176,7 +176,7 @@ def feature_preproccessing(
     Df_MS2RawData = Df_MS2RawData.dropna(subset=['idx_ms1'])
 
     # NOTE: Check if this works also multiple triggered precursor masses are not identical
-    Df_MS2RawData = Df_MS2RawData.sort_values('intens').drop_duplicates('idx_ms1').sort_index()
+    Df_MS2RawData = Df_MS2RawData.sort_values('intens', ascending=False).drop_duplicates('idx_ms1').sort_index()
     # Df_MS2RawData = Df_MS2RawData.sort_values('intens', ascending=False).drop_duplicates('m/z').sort_index()
 
     print('Evaluation successfully finished!')

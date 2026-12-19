@@ -3,6 +3,46 @@ import numpy as np
 from pyteomics import mass
 import re
 
+def _cluster_single_unit(mz_arr, rep_unit, hs_tol, n_min):
+    n_pts = len(mz_arr)
+    modulo = mz_arr % rep_unit
+    KM = mz_arr * round(rep_unit) / rep_unit
+    KMD = KM - np.round(KM)
+
+    if n_pts == 0:
+        return KMD, np.array([], dtype=int), np.array([], dtype=float), np.array([], dtype=bool)
+
+    order = np.argsort(modulo, kind='mergesort')
+    mod_s = modulo[order]
+    hs_s = np.full(n_pts, -1, dtype=int)
+
+    gid = 0
+    for n in range(n_pts):
+        if hs_s[n] == -1:
+            hs_s[n] = gid
+            i = n + 1
+            while i < n_pts and (mod_s[i] - mod_s[n]) < hs_tol:
+                hs_s[i] = gid
+                i += 1
+            gid += 1
+
+    # Merge trailing modulo values that wrap around 0 / rep_unit into group 0
+    k = n_pts - 1
+    while k > 0 and hs_s[k] != hs_s[0] and ((mod_s[0] + rep_unit) - mod_s[k]) < hs_tol:
+        hs_s[k] = hs_s[0]
+        k -= 1
+
+    hs_num = np.empty(n_pts, dtype=int)
+    hs_num[order] = hs_s
+
+    unique_homologues = np.zeros(n_pts, dtype=float)
+    for g in np.unique(hs_num):
+        mask = hs_num == g
+        unique_homologues[mask] = float(len(np.unique(np.round(mz_arr[mask]))))
+
+    min_homologues = unique_homologues >= n_min
+    return KMD, hs_num, unique_homologues, min_homologues
+
 def KMD_analysis(
         mz_vec, 
         RT_vec, 
@@ -14,86 +54,62 @@ def KMD_analysis(
     '''
     Function to perform Kendrick mass defect (KMD) analysis based on accurate mass and a predefined repeating unit
     Parameters: mz_vec: array of m/z values of a MS1 feature list, RT_vec: corresponding retention time array
-    diffs: string of repeating unit (e.g., CF2), hs_tol: absolute mass tolerance, n_min: minimum number of homologues
-    to be clustered into a homologues series
+    diffs: string, numeric value, or list of repeating units (e.g., 'CF2' or ['CF2', 'C2F4']),
+    hs_tol: absolute mass tolerance, n_min: minimum number of homologues to be clustered into a homologous series
     '''
 
-    # Convert formula to masses
-    m_diffs = np.array(np.zeros((len(diffs))))
-    for n in range(len(diffs)):
-        if re.search('[a-zA-Z]', diffs[n]) == None:
-            rep_unit = float(diffs[n])
+    if isinstance(diffs, (str, int, float, np.integer, np.floating)) and not isinstance(diffs, bool):
+        diffs = [diffs]
+
+    # Convert formula(s) or numeric values to masses
+    m_diffs = np.zeros(len(diffs))
+    for n, diff in enumerate(diffs):
+        if isinstance(diff, (int, float, np.integer, np.floating)) and not isinstance(diff, bool):
+            m_diffs[n] = float(diff)
+        elif re.search('[a-zA-Z]', str(diff)) is None:
+            m_diffs[n] = float(diff)
         else:
-            rep_unit = mass.calculate_mass(formula = diffs[n])
-            
-    # =========================================================================
-    # Create homologous series (HS) based on the user input
-    # =========================================================================
-    
-    # Calculate modulo: Compounds from the same homologous series bear an identical modulo
-    modulo = mz_vec % rep_unit
+            m_diffs[n] = mass.calculate_mass(formula = str(diff))
 
-    # Calculation of Kendrick masses and features that are in the same homologous series
-    KM = mz_vec*round(rep_unit)/rep_unit
-    KM_round = np.round_(KM)
-    KMD = KM - KM_round
-    Mod_HS = {'mz':mz_vec,'rt':RT_vec,'mod':modulo,'KMD':KMD}
-    Mod_HS_Dataframe = pd.DataFrame(data=Mod_HS)
-    Mod_sorted_Df_temp=Mod_HS_Dataframe.sort_values('mod') # Sort according to ascending modulo
-    Mod_sorted_Df = Mod_sorted_Df_temp.reset_index(drop=False)
+    orig_index = mz_vec.index if isinstance(mz_vec, pd.Series) else pd.RangeIndex(len(mz_vec))
+    mz_arr = np.asarray(mz_vec, dtype=float)
 
-    # Assign identical HS number to compounds with identical modulo
-    HS_num = np.zeros(len(mz_vec))
-    exit_loop = 0
-    for n in range(len(mz_vec)-1):
-        i = n
-        if HS_num[n] == 0 and n != 0:
-            HS_num[n] = n
-            while Mod_sorted_Df['mod'][i+1]-Mod_sorted_Df['mod'][n] < hs_tol and exit_loop == 0:
-                HS_num[i+1] = n
-                HS_num[n] = n
-                if i < (len(mz_vec)-2):
-                    i = i+1
-                else:
-                    exit_loop = 1
-    if HS_num[-1] == 0:
-        HS_num[-1] = n+1
+    if len(m_diffs) == 0:
+        raise ValueError('diffs must contain at least one repeating unit.')
 
-    Mod_sorted_Df['hs_number'] = HS_num
+    best_kmd = None
+    best_hs = None
+    best_uh = None
+    best_min = None
+    hs_offset = 0
 
-    # Calculate number of members in HS
-    HS_num_temp = np.unique(HS_num, return_counts = True)
-    hsnumber = []
-    for n in range(len(HS_num_temp[1])):
-        for s in range(HS_num_temp[1][n]):
-            hsnumber.append(HS_num_temp[1][n])
+    for rep_unit in m_diffs:
+        kmd, hs_num, unique_homologues, min_homologues = _cluster_single_unit(mz_arr, rep_unit, hs_tol, n_min)
+        hs_num_offset = hs_num + hs_offset
+        if len(hs_num_offset) > 0:
+            hs_offset = int(np.max(hs_num_offset)) + 1
 
-    Mod_sorted_Df['homologues'] = hsnumber
-    
-    # Calculate corrected number of members in HS (same masses are neglected)
-    HS_num2 = np.zeros(len(mz_vec))
-    for n in range(len(HS_num2)):
-        HS_num2[n] = len(np.unique(round(Mod_sorted_Df['mz'][Mod_sorted_Df['hs_number'] == Mod_sorted_Df['hs_number'][n]])))
-        
-    Mod_sorted_Df['unique_homologues'] = HS_num2
-
-    # Check if number of homologues is greater than specified minimum value
-    HS_min_check = []
-    for n in range(len(hsnumber)):
-        if Mod_sorted_Df['unique_homologues'][n] >= n_min:
-            HS_min_check.append(True)
+        if best_uh is None:
+            best_kmd = kmd
+            best_hs = hs_num_offset
+            best_uh = unique_homologues
+            best_min = min_homologues
         else:
-            HS_min_check.append(False)
+            better = unique_homologues > best_uh
+            best_kmd = np.where(better, kmd, best_kmd)
+            best_hs = np.where(better, hs_num_offset, best_hs)
+            best_uh = np.where(better, unique_homologues, best_uh)
+            best_min = np.where(better, min_homologues, best_min)
 
-    Mod_sorted_Df['min_homologues'] = HS_min_check
+    result_df = pd.DataFrame(
+        data = {
+            'KMD': best_kmd,
+            'hs_number': best_hs,
+            'unique_homologues': best_uh,
+            'min_homologues': best_min,
+        },
+        index = orig_index,
+    )
+    result_df.sort_values('min_homologues', inplace = True)
 
-    # Check the features that were also detected by their fragments
-    Mod_sorted_Df.sort_index(inplace = True)
-
-    # Sort according to ascending modulo
-    Mod_sorted_Df.sort_values('min_homologues', inplace=True)
-
-    # Sort according to index
-    Mod_sorted_Df.set_index('index', inplace=True)
-
-    return Mod_sorted_Df[['KMD', 'hs_number', 'unique_homologues', 'min_homologues']]
+    return result_df

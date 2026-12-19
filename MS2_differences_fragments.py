@@ -23,17 +23,13 @@ def MS2_differences_fragments(
         ):
 
     def frags_to_mass(diffs): # NOTE: MUSS AUF GUI ANGEPASST WERDEN!
-        # convert fragments specified as numbers to float
-        for n in range(len(diffs)):
-            if (type(diffs[n]) == float) or (type(diffs[n]) == int): # ERSETZEN DURCH ISINSTANCE?
-                diffs[n] = float(diffs[n])
-        # create mass of difference array from chemical formulae
-        m_diffs = np.array(np.zeros((len(diffs))))
+        # create mass of difference array from chemical formulae or numeric values
+        m_diffs = np.zeros(len(diffs))
         for n in range(len(diffs)):
             if isinstance(diffs[n], str):
                 m_diffs[n] = mass.calculate_mass(formula = diffs[n])
             else:
-                m_diffs[n] = diffs[n]
+                m_diffs[n] = float(diffs[n])
         return m_diffs
 
     m_diffs = frags_to_mass(diffs)
@@ -162,11 +158,11 @@ def MS2_differences_fragments(
         # NOTE: REMOVE MASS DUPLICATES!!! OR CLUSTER TOGETHER   
         remove_duplicates = True
         if remove_duplicates == True:
-            decimals_round = 2 # Extremly important, depends on sample
+            decimals_round = 5 # collapse exact mass duplicates while preserving distinct fragments
             _, idx_unique, = np.unique(np.round(dia_frags['fragment_mass'], decimals_round), return_index=True)
 
-            uniques = np.in1d(np.arange(0, len(dia_frags)), idx_unique)
-            dia_frags = dia_frags[uniques]
+            uniques = np.isin(np.arange(0, len(dia_frags)), idx_unique)
+            dia_frags = dia_frags[uniques].reset_index(drop = True)
         # NOTE: Non fluorine containing DFs should be marked so that precursors are only found if at least n F-containing fragments are present
 
         # create None lists
@@ -179,14 +175,22 @@ def MS2_differences_fragments(
         n_dia_frags_f_contain = np.array(np.zeros((len(spec_mz_dias))))
         n_dia_frags = np.array(np.zeros((len(spec_mz_dias))))
 
+        dia_masses = dia_frags['fragment_mass'].to_numpy()
         for n in range(len(spec_mz_list_corr_fil)):
-            # find diagnostic fragments in spectra
-            idx_dia_frags[n], idx_dia_formula[n], _ = ismembertol(spec_mz_list_corr_fil[n], dia_frags['fragment_mass'], mass_tolerance)
+            # find diagnostic fragments in spectra and assign nearest match per peak
+            spec_mz = np.asarray(spec_mz_list_corr_fil[n])
+            idx_dia_frags[n], _, diff_bool = ismembertol(spec_mz, dia_masses, mass_tolerance)
+            matched_peaks = np.where(idx_dia_frags[n])[0]
+            matched_formula_idx = np.empty(len(matched_peaks), dtype=int)
+            for k, p in enumerate(matched_peaks):
+                cand = np.where(diff_bool[:, p])[0]
+                matched_formula_idx[k] = cand[np.argmin(np.abs(dia_masses[cand] - spec_mz[p]))]
+            idx_dia_formula[n] = matched_formula_idx
             spec_mz_dias[n] = spec_mz_list_corr_fil[n][idx_dia_frags[n]]
             spec_intens_dias[n] = spec_intens_list_corr_fil[n][idx_dia_frags[n]]
-            spec_formula_dias[n] = dia_frags['fragment_formula'].iloc[idx_dia_formula[n]].reset_index(drop = True)
-            spec_formula_mass[n] = dia_frags['fragment_mass'].iloc[idx_dia_formula[n]].reset_index(drop = True)
-            n_dia_frags_f_contain[n] = np.sum(dia_frags['F_containing'].iloc[idx_dia_formula[n]].reset_index(drop = True))
+            spec_formula_dias[n] = dia_frags['fragment_formula'].iloc[matched_formula_idx].reset_index(drop = True)
+            spec_formula_mass[n] = dia_frags['fragment_mass'].iloc[matched_formula_idx].reset_index(drop = True)
+            n_dia_frags_f_contain[n] = np.sum(dia_frags['F_containing'].iloc[matched_formula_idx].reset_index(drop = True))
             n_dia_frags[n] = sum(idx_dia_frags[n])
 
         return idx_dia_frags, spec_mz_dias, spec_intens_dias, spec_formula_dias, n_dia_frags_f_contain, n_dia_frags
@@ -198,7 +202,10 @@ def MS2_differences_fragments(
     print(str(n_dia_frag_prec_tot) + ' of ' + str(len(mz_array)) + " MSMS spectra have diagostic fragments")
 
 
-    if all(isinstance(item, str) for item in diffs) == True:
+    spec_idx_dia_diff = []
+    frag_idx_list = []
+    new_formula_list = []
+    if all(isinstance(item, str) for item in diffs):
         # annotate neighbours of diagnostic fragments characterized by mass differences
         spec_idx_dia_diff, frag_idx_list, new_formula_list = combine_dias_diffs(mz_array,
                                                                                 diffs, 
@@ -208,7 +215,8 @@ def MS2_differences_fragments(
                                                                                 idx_dia_frags, 
                                                                                 idx_differences, 
                                                                                 dist_logical, 
-                                                                                spec_formula_dias)
+                                                                                spec_formula_dias,
+                                                                                spec_mz_list_corr_fil)
 
     
     # ========== Save data for positive precursors in Pandas Dataframe ======================
@@ -283,7 +291,7 @@ def MS2_differences_fragments(
                         axis = 1)
 
     # NOTE: DAS SOLLTE NOCHMAL AUF KORREKTHEIT ÜBERPRÜFT WERDEN
-    idx_dia_diff_evid = np.where(np.in1d(np.where(idx_diff_or_dia_prec)[0], spec_idx_dia_diff))[0] # index where dia evidence was gained for diffs
+    idx_dia_diff_evid = np.where(np.isin(np.where(idx_diff_or_dia_prec)[0], spec_idx_dia_diff))[0] # index where dia evidence was gained for diffs
 
     D_combine_dia_diffs = pd.DataFrame(data = {'frag_idx':frag_idx_list, 'new_formulas':new_formula_list}).set_index(idx_dia_diff_evid)
     Df_fin = pd.concat([Df_fin, D_combine_dia_diffs], axis=1).set_index(idx_MS1_hit.astype('int'))
