@@ -25,12 +25,15 @@ def blank_correc(mass_vec,
     # calculate difference and intensity ratio
     diff_mz = abs(xxmz - yymz)
     diff_RT = abs(xxRT - yyRT)
-    intens_ratio = xxintens/yyintens
+    xxintens_f = np.asarray(xxintens, dtype=float)
+    yyintens_f = np.asarray(yyintens, dtype=float)
+    intens_ratio = np.where(xxintens_f > 0, np.inf, 0.0)
+    np.divide(xxintens_f, yyintens_f, out=intens_ratio, where=yyintens_f != 0)
     
     mass_bool = diff_mz <= m_tol
     RT_bool = diff_RT <= RT_tol
     
-    if type(fold_change) == int or type(fold_change) == float:
+    if isinstance(fold_change, (int, float, np.integer, np.floating)) and not isinstance(fold_change, bool):
         intens_bool = intens_ratio <= fold_change
         total_bool = mass_bool.astype('int') * RT_bool.astype('int') * intens_bool.astype('int')
     else:

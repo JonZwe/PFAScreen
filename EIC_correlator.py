@@ -26,7 +26,11 @@ def EIC_correlator(
 
     idx_mz_interest = np.where(np.logical_and(np.abs(masses - mz_interest) < 0.005, 
                                               np.abs(RTs - RT_interest) < 10))[0]
-    if len(idx_mz_interest) > 1:
+    if len(idx_mz_interest) == 0:
+        raise ValueError(
+            f'No feature found matching m/z={mz_interest} (±0.005 Da) at RT={RT_interest/60:.2f} min (±10 s).'
+        )
+    elif len(idx_mz_interest) > 1:
         idx_mz_interest = idx_mz_interest[np.argmax(ints[idx_mz_interest])]
     else:
         idx_mz_interest = idx_mz_interest[0]
@@ -105,7 +109,7 @@ def EIC_correlator(
     plt.xlabel('Normalized counts (m/z of interest)')
     plt.ylabel('Normalized counts (all EICs)')
 
-    titl_summary = f'{np.round(masses[idx_mz_interest], 4)}, {np.sum(R2 > 0.9)} EICs of {len(RT_arrays)} correlate with R2 > {R2_threshold} | @ RT = {np.round(RT_interest/60, 2)}, RT_width = {np.round(RT_width/60, 2)}, Extr_width = {extraction_width}'
+    titl_summary = f'{np.round(masses[idx_mz_interest], 4)}, {np.sum(R2 > R2_threshold)} EICs of {len(RT_arrays)} correlate with R2 > {R2_threshold} | @ RT = {np.round(RT_interest/60, 2)}, RT_width = {np.round(RT_width/60, 2)}, Extr_width = {extraction_width}'
     titl_str = "\n".join(wrap(str(titl), 60))
 
     plt.suptitle(titl_summary + '\n' + titl_str, fontsize = 9)

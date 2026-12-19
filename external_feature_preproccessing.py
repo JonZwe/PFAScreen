@@ -47,6 +47,7 @@ def external_feature_preproccessing(
     Dfs = []
     for s, sample in enumerate(samples):
         Df = pd.read_csv(sample)
+        Df['rt'] = Df['rt']*60 # convert minutes to seconds before blank correction and MS2 alignment
         Dfs.append(Df)
 
     # %%
@@ -65,8 +66,6 @@ def external_feature_preproccessing(
         print(f'{len(Df_FeatureData)} features after blank correction')
     else:
         Df_FeatureData = Dfs[0]
-
-    Df_FeatureData['rt'] = Df_FeatureData['rt']*60 # NOTE: maybe change RT directly to minutes earlier?
     # %%
     # Get MS2 precursor masses, RT, TIC, and raw spectra from OpenMS MSExperiment and put in DataFrame
     # ====================================================================================================
@@ -133,7 +132,7 @@ def external_feature_preproccessing(
     Df_MS2RawData = Df_MS2RawData.dropna(subset=['idx_ms1'])
 
     # NOTE: ÜBERPRÜFEN! IST DAS KORREKT, UND: WENN MS/MS PRECURSOR MASSEN NICHT IDENTISCH SIND, LÄUFT CODE DANN OHNE DIESEN SCHRITT?
-    Df_MS2RawData = Df_MS2RawData.sort_values('intens').drop_duplicates('idx_ms1').sort_index()
+    Df_MS2RawData = Df_MS2RawData.sort_values('intens', ascending=False).drop_duplicates('idx_ms1').sort_index()
     # Df_MS2RawData = Df_MS2RawData.sort_values('intens', ascending=False).drop_duplicates('m/z').sort_index()
 
     print(f'{len(Df_FeatureData)} MS1 Features')
